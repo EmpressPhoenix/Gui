@@ -49,6 +49,7 @@ local Config = {
     Unload = false,
     MenuKey = "RightControl",
     Title = "",
+    AutoSave = true,
 }
 
 local api = { Config = Config, Theme = Theme }
@@ -116,6 +117,213 @@ local function isMove(input)
     local t = input.UserInputType
     return t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch
 end
+
+----------------------------------------------------------------
+-- Auto Config (save / load / auto-save)
+----------------------------------------------------------------
+local HttpService = game:GetService("HttpService")
+local CFG_DIR, CFG_FILE = "ZhenfeiGUI", "ZhenfeiGUI/config.json"
+local SAVE_SKIP = { Show = true, Unload = true }
+local fsOk = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+local saved, specs, handlers = {}, {}, {}
+local lastSig, statusLabel, onLoaded
+
+local function setStatus(msg)
+    if statusLabel then
+        statusLabel.Text = msg
+    end
+end
+
+local function readSaved()
+    if not fsOk then
+        return false
+    end
+    local okExist, exists = pcall(isfile, CFG_FILE)
+    if not (okExist and exists) then
+        return false
+    end
+    local ok, data = pcall(function()
+        return HttpService:JSONDecode(readfile(CFG_FILE))
+    end)
+    if not ok or type(data) ~= "table" then
+        return false
+    end
+    saved = data
+    return true
+end
+
+-- ใส่ค่าที่เซฟไว้ลง Config (spec = ตัวตรวจ/แปลงค่า, ถ้า fire จะเรียก onChange เมื่อค่าเปลี่ยน)
+local function applyKey(key, fire)
+    local spec, sv = specs[key], saved[key]
+    if not spec or sv == nil then
+        return
+    end
+    local nv = spec(sv)
+    if nv == nil then
+        return
+    end
+    local old = Config[key]
+    Config[key] = nv
+    local h = handlers[key]
+    if fire and h and nv ~= old then
+        task.defer(h, nv)
+    end
+end
+
+-- เรียกตอนสร้างคอมโพเนนต์: ตั้งค่า default แล้วทับด้วยค่าที่เซฟไว้
+local function register(key, default, spec, onChange)
+    specs[key] = spec
+    handlers[key] = onChange
+    if Config[key] == nil then
+        Config[key] = default
+    end
+    applyKey(key, true)
+end
+
+local function toBool(v)
+    if type(v) == "boolean" then
+        return v
+    end
+end
+
+specs.AutoSave = toBool
+specs.MenuKey = function(v)
+    if type(v) == "string" and v ~= "" then
+        return v
+    end
+end
+specs.Title = function(v)
+    if type(v) == "string" then
+        return v:sub(1, 64)
+    end
+end
+
+local loadedAtStart = readSaved()
+applyKey("AutoSave")
+applyKey("MenuKey")
+applyKey("Title")
+
+local function snapshot()
+    local out = {}
+    -- เก็บค่าที่เซฟไว้ของ key ที่ยังไม่ถูกสร้าง จะได้ไม่หาย
+    for k, v in pairs(saved) do
+        local t = type(v)
+        if not SAVE_SKIP[k] and (t == "number" or t == "boolean" or t == "string") then
+            out[k] = v
+        end
+    end
+    for k, v in pairs(Config) do
+        local t = type(v)
+        if not SAVE_SKIP[k] and (t == "number" or t == "boolean" or t == "string") then
+            out[k] = v
+        end
+    end
+    return out
+end
+
+local function signature(snap)
+    local keys = {}
+    for k in pairs(snap) do
+        keys[#keys + 1] = k
+    end
+    table.sort(keys)
+    local parts = {}
+    for i, k in ipairs(keys) do
+        parts[i] = k .. "=" .. tostring(snap[k])
+    end
+    return table.concat(parts, ";")
+end
+
+local function saveConfig(force)
+    if not fsOk then
+        return false
+    end
+    local snap = snapshot()
+    local sig = signature(snap)
+    if not force and sig == lastSig then
+        return true
+    end
+    local ok = pcall(function()
+        if makefolder and isfolder and not isfolder(CFG_DIR) then
+            makefolder(CFG_DIR)
+        end
+        -- รวมกับไฟล์เก่าบนดิสก์ : ไม่ลบ key เก่า แค่อัปเดต/เพิ่ม key ใหม่เข้าไป
+        local merged = {}
+        if isfile(CFG_FILE) then
+            local raw = readfile(CFG_FILE)
+            local okd, disk = pcall(HttpService.JSONDecode, HttpService, raw)
+            if okd and type(disk) == "table" then
+                merged = disk
+            elseif raw ~= "" then
+                -- ไฟล์เก่าอ่านไม่ได้ (เสีย) : สำรองไว้ก่อนเขียนทับ
+                pcall(writefile, CFG_DIR .. "/config.bak.json", raw)
+            end
+        end
+        for k, v in pairs(snap) do
+            merged[k] = v
+        end
+        writefile(CFG_FILE, HttpService:JSONEncode(merged))
+    end)
+    if ok then
+        lastSig = sig
+        setStatus("Saved " .. os.date("%H:%M:%S"))
+    else
+        setStatus("Save failed")
+    end
+    return ok
+end
+
+local function loadConfig()
+    if not readSaved() then
+        return false
+    end
+    for k in pairs(specs) do
+        applyKey(k, true)
+    end
+    lastSig = signature(snapshot())
+    if onLoaded then
+        onLoaded()
+    end
+    return true
+end
+
+api.SaveConfig = saveConfig
+api.LoadConfig = loadConfig
+
+function api.DeleteConfig()
+    pcall(function()
+        if delfile and isfile(CFG_FILE) then
+            delfile(CFG_FILE)
+        end
+    end)
+    saved = {}
+    lastSig = nil
+    setStatus("Config file deleted")
+end
+
+-- เปลี่ยนโฟลเดอร์เก็บ config (เรียกก่อนสร้าง UI เพื่อแยก config แต่ละสคริปต์)
+function api.SetConfigDir(dir)
+    CFG_DIR, CFG_FILE = dir, dir .. "/config.json"
+    saved, lastSig = {}, nil
+    loadedAtStart = readSaved()
+    for k in pairs(specs) do
+        applyKey(k, true)
+    end
+    if onLoaded then
+        onLoaded()
+    end
+    return loadedAtStart
+end
+
+-- Auto save ทุก 2 วินาที (เซฟเฉพาะตอนค่าเปลี่ยน)
+task.spawn(function()
+    while not Config.Unload do
+        task.wait(2)
+        if Config.AutoSave and not Config.Unload then
+            pcall(saveConfig)
+        end
+    end
+end)
 
 ----------------------------------------------------------------
 -- ScreenGui
@@ -636,7 +844,7 @@ end
 
 -- Toggle switch  (key = ชื่อ field ใน Config, onChange(value) = callback ถ้าต้องการ)
 function api.AddCheckbox(page, label, key, onChange)
-    if Config[key] == nil then Config[key] = false end
+    register(key, false, toBool, onChange)
     local r = panel(row(page, 32))
     local hit = button({ Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, r)
     local W, H = 38, 20
@@ -765,7 +973,12 @@ end
 
 function api.AddSlider(page, label, key, min, max, decimals, onChange)
     decimals = decimals or 0
-    if Config[key] == nil then Config[key] = min end
+    local mult = 10 ^ decimals
+    register(key, min, function(v)
+        if type(v) == "number" and v == v then
+            return floor(clamp(v, min, max) * mult + 0.5) / mult
+        end
+    end, onChange)
     local r = panel(row(page, 38))
     text({
         Size = UDim2.new(0.5, -12, 1, 0),
@@ -804,7 +1017,11 @@ end
 
 -- ปุ่มวนเลือกตัวเลือก (options = {"A","B","C"}, Config[key] = index)
 function api.AddCycle(page, label, key, options, onChange)
-    if Config[key] == nil then Config[key] = 1 end
+    register(key, 1, function(v)
+        if type(v) == "number" and v == v then
+            return clamp(floor(v), 1, #options)
+        end
+    end, onChange)
     local r = row(page, 34)
     local b = button({
         Size = UDim2.new(1, 0, 0, 30),
@@ -829,7 +1046,16 @@ function api.AddCycle(page, label, key, options, onChange)
 end
 
 function api.AddTextInput(page, label, key, maxLen, pattern, onSet)
-    if Config[key] == nil then Config[key] = "" end
+    register(key, "", function(v)
+        if type(v) ~= "string" then
+            return nil
+        end
+        if pattern then v = (v:gsub(pattern, "")) end
+        v = v:sub(1, maxLen or 32)
+        if v ~= "" then
+            return v
+        end
+    end, onSet)
     local r = row(page, 28)
     text({ Size = UDim2.new(0.35, 0, 1, 0), Text = label }, r)
     local box = make("TextBox", {
@@ -858,6 +1084,39 @@ function api.AddTextInput(page, label, key, maxLen, pattern, onSet)
         if onSet then task.spawn(onSet, s) end
     end)
     return box
+end
+
+-- ส่วน Config (Auto save / Save now / Load / Delete + สถานะ) ใส่ในหน้าไหนก็ได้
+onLoaded = function()
+    titleLbl.Text = Config.Title
+    refreshUI()
+end
+
+function api.AddConfigSection(page)
+    api.AddText(page, "Config")
+    api.AddSeparator(page)
+    if not fsOk then
+        api.AddText(page, "File API not supported")
+        return
+    end
+    api.AddCheckbox(page, "Auto save config", "AutoSave")
+    api.AddButton(page, "Save config now", function()
+        saveConfig(true)
+    end)
+    api.AddButton(page, "Load config", function()
+        if loadConfig() then
+            setStatus("Loaded " .. os.date("%H:%M:%S"))
+        else
+            setStatus("No config file")
+        end
+    end)
+    api.AddButton(page, "Delete config file", api.DeleteConfig)
+    statusLabel = text({
+        Size = UDim2.fromScale(1, 1),
+        TextSize = 12,
+        TextColor3 = Color3.fromRGB(140, 150, 170),
+        Text = loadedAtStart and "Loaded saved config" or "No saved config yet",
+    }, row(page, 18))
 end
 
 ----------------------------------------------------------------
@@ -936,6 +1195,7 @@ function api.SetTitle(name)
 end
 
 local function Unload()
+    if Config.AutoSave then pcall(saveConfig, true) end
     Config.Unload = true
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     table.clear(conns)
@@ -1041,6 +1301,8 @@ api.AddButton(main, "Example button", function()
 end)
 
 local misc = api.AddTab("Misc")
+api.AddConfigSection(misc)
+api.AddSpacing(misc)
 api.AddButton(misc, "Unload", Unload)
 
 env.GuiFramework = api
