@@ -1,3 +1,4 @@
+-- local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/EmpressPhoenix/Gui/main/gui_framework.lua"))()
 -- GUI Framework (โครงสร้าง GUI อย่างเดียว ไม่มีฟังก์ชันเกม)
 -- โหลดผ่านเว็บ: loadstring(game:HttpGet("URL"))()
 -- ใช้งาน: local UI = loadstring(game:HttpGet("URL"))()
