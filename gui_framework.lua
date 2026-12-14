@@ -1,12 +1,24 @@
--- local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/EmpressPhoenix/Gui/main/gui_framework.lua"))()
+--local UI = loadstring(game:HttpGet("https://raw.githubusercontent.com/EmpressPhoenix/Gui/main/gui_framework.lua"))()
 -- GUI Framework (โครงสร้าง GUI อย่างเดียว ไม่มีฟังก์ชันเกม)
 -- โหลดผ่านเว็บ: loadstring(game:HttpGet("URL"))()
 -- ใช้งาน: local UI = loadstring(game:HttpGet("URL"))()
 --         local tab = UI.AddTab("Main")
 --         UI.AddCheckbox(tab, "Example", "Example")  -- ผูกกับ UI.Config.Example
 
+local CHARSET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+local function randomName(len)
+    len = len or math.random(8, 12)
+    local t = table.create(len)
+    for i = 1, len do
+        local n = math.random(1, #CHARSET)
+        t[i] = CHARSET:sub(n, n)
+    end
+    return table.concat(t)
+end
+
 local UIS = game:GetService("UserInputService")
 local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
 
 -- ปิดตัวเก่าก่อนโหลดซ้ำ
@@ -108,17 +120,332 @@ end
 ----------------------------------------------------------------
 -- ScreenGui
 ----------------------------------------------------------------
-local parentGui = (gethui and gethui())
-    or game:GetService("CoreGui")
-    or Players.LocalPlayer:WaitForChild("PlayerGui")
+local gui
+do
+local _hideEnv = (type(getgenv) == "function" and getgenv()) or _G
+local _hideCap = {}
+for _, f in next, {
+    "gethui", "protectgui", "markascoregui",
+    "hookfunction", "newcclosure", "cloneref",
+    "hookmetamethod", "getnamecallmethod", "checkcaller",
+    "sethiddenproperty", "setidentity", "setthreadidentity",
+} do
+    _hideCap[f] = (type(_G[f]) == "function") or (type(_hideEnv[f]) == "function")
+end
 
-local gui = make("ScreenGui", {
-    Name = "GuiFramework",
+local _rawSyn = rawget(_G, "syn") or rawget(_hideEnv, "syn")
+_hideCap.syn = type(_rawSyn) == "table" and type((_rawSyn or {}).protect_gui) == "function"
+
+local _hidegethui = _G.gethui or _hideEnv.gethui
+local _protectgui = _G.protectgui or _hideEnv.protectgui
+local _markascoregui = _G.markascoregui or _hideEnv.markascoregui
+local _hidehookfunction = _G.hookfunction or _hideEnv.hookfunction
+local _hidenewcclosure = _G.newcclosure or _hideEnv.newcclosure
+local _hidecloneref = _G.cloneref or _hideEnv.cloneref
+local _hidehookmetamethod = _G.hookmetamethod or _hideEnv.hookmetamethod
+local _hidegetnamecallmethod = _G.getnamecallmethod or _hideEnv.getnamecallmethod
+local _hidecheckcaller = _G.checkcaller or _hideEnv.checkcaller
+local _hidesethiddenproperty = _G.sethiddenproperty or _hideEnv.sethiddenproperty
+local _hidesetidentity = _G.setidentity or _hideEnv.setidentity or _hideEnv.setthreadidentity
+
+local _hideIsExploit = _hideCap.checkcaller and _hidecheckcaller or function()
+    return true
+end
+
+local _hideWrap = function(fn)
+    return _hideCap.newcclosure and _hidenewcclosure(fn) or fn
+end
+
+local function _hideSvc(n)
+    if _hideCap.cloneref then
+        local ok, r = pcall(_hidecloneref, game:GetService(n))
+        if ok and r then
+            return r
+        end
+    end
+    return game:GetService(n)
+end
+
+local _hideCoreGui = _hideSvc("CoreGui")
+local _hideContentProvider = _hideSvc("ContentProvider")
+local _hideGuiService = _hideSvc("GuiService")
+local _hideUIS = _hideSvc("UserInputService")
+
+local function _hideAcquireRoot()
+    if _hideCap.gethui then
+        local ok, r = pcall(_hidegethui)
+        if ok and r then
+            if _hideCap.cloneref then
+                local cok, cr = pcall(_hidecloneref, r)
+                if cok and cr then
+                    return cr
+                end
+            end
+            return r
+        end
+    end
+    return _hideCoreGui
+end
+
+local _hideRoot = _hideAcquireRoot()
+local _hideSet = setmetatable({}, { __mode = "k" })
+
+local function _hideElevate(fn)
+    if _hideCap.setidentity or _hidesetidentity then
+        local prev = 8
+        local getter = getthreadidentity or getidentity or get_thread_identity
+            or _hideEnv.getthreadidentity or _hideEnv.getidentity or _hideEnv.get_thread_identity
+        if type(getter) == "function" then
+            local ok, id = pcall(getter)
+            if ok and type(id) == "number" then
+                prev = id
+            end
+        end
+        pcall(_hidesetidentity, 8)
+        pcall(fn)
+        pcall(_hidesetidentity, prev)
+    else
+        pcall(fn)
+    end
+end
+
+local function hideProtectGui(g)
+    if not g then
+        return
+    end
+    _hideElevate(function()
+        if g:IsA("ScreenGui") then
+            if _hideCap.protectgui then
+                pcall(_protectgui, g)
+            end
+            if _hideCap.syn then
+                pcall(_rawSyn.protect_gui, g)
+            end
+            if _hideCap.markascoregui then
+                pcall(_markascoregui, g)
+            end
+        end
+        pcall(function()
+            g.Archivable = false
+        end)
+        if _hideCap.sethiddenproperty then
+            pcall(_hidesethiddenproperty, g, "archivable", false)
+            pcall(_hidesethiddenproperty, g, "Archivable", false)
+        end
+    end)
+end
+
+local function _hideDeepRegister(g)
+    _hideSet[g] = true
+    pcall(function()
+        local function watch(inst)
+            inst.ChildAdded:Connect(function(c)
+                pcall(function()
+                    _hideSet[c] = true
+                    pcall(function()
+                        c.Archivable = false
+                    end)
+                    watch(c)
+                end)
+            end)
+            for _, c in ipairs(inst:GetChildren()) do
+                _hideSet[c] = true
+                pcall(function()
+                    c.Archivable = false
+                end)
+                watch(c)
+            end
+        end
+        watch(g)
+    end)
+end
+
+local function hideLockGui(g)
+    if not g then
+        return
+    end
+    _hideDeepRegister(g)
+    local busy = false
+    g:GetPropertyChangedSignal("Parent"):Connect(function()
+        pcall(function()
+            if busy then
+                return
+            end
+            task.defer(function()
+                pcall(function()
+                    local ok, p = pcall(function()
+                        return g.Parent
+                    end)
+                    if ok and p ~= nil and p ~= _hideRoot then
+                        busy = true
+                        pcall(function()
+                            hideProtectGui(g)
+                            g.Parent = _hideRoot
+                        end)
+                        task.wait()
+                        busy = false
+                    end
+                end)
+            end)
+        end)
+    end)
+end
+
+local function _hideFilter(res)
+    if type(res) ~= "table" then
+        return res
+    end
+    local out = table.create(#res)
+    for _, v in ipairs(res) do
+        if not _hideSet[v] then
+            out[#out + 1] = v
+        end
+    end
+    return out
+end
+
+local _hideNcRef, _hideIdxRef
+local _hideNcRelevant = {
+    Destroy = true,
+    Remove = true,
+    ClearAllChildren = true,
+    GetChildren = true,
+    GetDescendants = true,
+    GetGuiObjectsAtPosition = true,
+    FindFirstChild = true,
+    FindFirstChildOfClass = true,
+    FindFirstChildWhichIsA = true,
+    WaitForChild = true,
+    FindFirstAncestor = true,
+    FindFirstAncestorOfClass = true,
+    FindFirstAncestorWhichIsA = true,
+    IsDescendantOf = true,
+    IsAncestorOf = true,
+    PreloadAsync = true,
+    GetFocusedTextBox = true,
+}
+
+local function hideInstallHooks()
+    if not (_hideCap.hookmetamethod and _hideCap.getnamecallmethod) then
+        return
+    end
+    pcall(function()
+        _hideNcRef = _hidehookmetamethod(game, "__namecall", _hideWrap(function(self, ...)
+            local m = _hidegetnamecallmethod()
+            if not _hideNcRelevant[m] or _hideIsExploit() then
+                return _hideNcRef(self, ...)
+            end
+            if m == "Destroy" or m == "Remove" or m == "ClearAllChildren" then
+                if _hideSet[self] then
+                    return
+                end
+            end
+            if m == "GetChildren" or m == "GetDescendants" or m == "GetGuiObjectsAtPosition" then
+                local ok, res = pcall(_hideNcRef, self, ...)
+                if not ok then
+                    return _hideNcRef(self, ...)
+                end
+                return _hideFilter(res)
+            elseif m == "FindFirstChild"
+                or m == "FindFirstChildOfClass"
+                or m == "FindFirstChildWhichIsA"
+                or m == "WaitForChild"
+                or m == "FindFirstAncestor"
+                or m == "FindFirstAncestorOfClass"
+                or m == "FindFirstAncestorWhichIsA"
+            then
+                local ok, res = pcall(_hideNcRef, self, ...)
+                if ok and res and _hideSet[res] then
+                    return nil
+                end
+                if ok then
+                    return res
+                end
+            elseif m == "IsDescendantOf" or m == "IsAncestorOf" then
+                local arg1 = ...
+                if _hideSet[self] or (arg1 and _hideSet[arg1]) then
+                    return false
+                end
+            elseif self == _hideContentProvider and m == "PreloadAsync" then
+                local list, cb = ...
+                local cleanList = type(list) == "table" and _hideFilter(list) or list
+                if type(cb) == "function" then
+                    return _hideNcRef(self, cleanList, cb)
+                end
+                return _hideNcRef(self, cleanList)
+            elseif self == _hideUIS and m == "GetFocusedTextBox" then
+                local ok, res = pcall(_hideNcRef, self, ...)
+                if ok and res and _hideSet[res] then
+                    return nil
+                end
+                if ok then
+                    return res
+                end
+            end
+            return _hideNcRef(self, ...)
+        end))
+    end)
+
+    pcall(function()
+        _hideIdxRef = _hidehookmetamethod(game, "__index", _hideWrap(function(self, k)
+            if not _hideIsExploit() then
+                if self == _hideGuiService and (k == "SelectedObject" or k == "SelectedCoreObject") then
+                    local ok, res = pcall(_hideIdxRef, self, k)
+                    if ok and res and _hideSet[res] then
+                        return nil
+                    end
+                    if ok then
+                        return res
+                    end
+                end
+                if self == _hideCoreGui or self == _hideRoot then
+                    local ok, res = pcall(_hideIdxRef, self, k)
+                    if ok and typeof(res) == "Instance" and _hideSet[res] then
+                        return nil
+                    end
+                    if ok then
+                        return res
+                    end
+                end
+            end
+            return _hideIdxRef(self, k)
+        end))
+    end)
+end
+
+if _hideCap.hookmetamethod and _hideCap.getnamecallmethod then
+    hideInstallHooks()
+end
+
+task.spawn(function()
+    pcall(function()
+        while not Config.Unload and task.wait(2) do
+            if not pcall(function()
+                local _ = _hideRoot.ClassName
+            end) then
+                _hideRoot = _hideAcquireRoot()
+            end
+        end
+    end)
+end)
+
+gui = make("ScreenGui", {
+    Name = "PerfOverlayNote",
     ResetOnSpawn = false,
     IgnoreGuiInset = true,
-    DisplayOrder = 999,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-}, parentGui)
+    DisplayOrder = 999,
+}, nil)
+local okParent = pcall(function()
+    gui.Parent = _hideRoot
+end)
+if not okParent or not gui.Parent then
+    _hideRoot = LocalPlayer:WaitForChild("PlayerGui")
+    gui.Parent = _hideRoot
+end
+hideProtectGui(gui)
+hideLockGui(gui)
+end
 
 ----------------------------------------------------------------
 -- Window
