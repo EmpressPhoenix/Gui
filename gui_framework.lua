@@ -840,9 +840,71 @@ local function panel(r)
     return r
 end
 
+local function attach(h, r, titleLbl, inset)
+    inset = inset or 0
+    local function m(fn)
+        return function(a, ...)
+            if a == h then return fn(...) end
+            return fn(a, ...)
+        end
+    end
+    for _, name in ipairs({ "Get", "Set", "SetOptions", "SetTitle" }) do
+        if h[name] then h[name] = m(h[name]) end
+    end
+    h.Row = r
+    h.Locked = false
+    h.Destroyed = false
+    local shield
+    if not h.SetTitle then
+        h.SetTitle = m(function(t)
+            if titleLbl then titleLbl.Text = tostring(t) end
+        end)
+    end
+    h.Lock = m(function(reason)
+        h.Locked = true
+        if not shield then
+            shield = button({
+                Size = UDim2.new(1, 0, 1, -inset * 2),
+                Position = UDim2.fromOffset(0, inset),
+                BackgroundColor3 = Theme.WindowBg,
+                BackgroundTransparency = 1,
+                TextSize = 11,
+                TextTransparency = 1,
+                ZIndex = 20,
+            }, r)
+            make("UICorner", { CornerRadius = UDim.new(0, 10) }, shield)
+        end
+        shield.Text = reason and tostring(reason) or ""
+        shield.Visible = true
+        tw(shield, { BackgroundTransparency = 0.35, TextTransparency = 0.3 }, 0.2)
+    end)
+    h.Unlock = m(function()
+        h.Locked = false
+        if shield then
+            local sh = shield
+            local t = tw(sh, { BackgroundTransparency = 1, TextTransparency = 1 }, 0.2)
+            t.Completed:Connect(function()
+                if not h.Locked then sh.Visible = false end
+            end)
+        end
+    end)
+    h.SetVisible = m(function(v)
+        r.Visible = v and true or false
+    end)
+    h.Destroy = m(function()
+        h.Destroyed = true
+        pcall(function() r:Destroy() end)
+    end)
+    return h
+end
+
 function api.AddText(page, label)
     local r = row(page, 18)
-    text({ Size = UDim2.fromScale(1, 1), Text = label }, r)
+    local lbl = text({ Size = UDim2.fromScale(1, 1), Text = label }, r)
+    local h = {}
+    function h.Get() return lbl.Text end
+    function h.Set(v) lbl.Text = tostring(v) end
+    return attach(h, r, lbl)
 end
 
 function api.AddSeparator(page)
@@ -853,10 +915,11 @@ function api.AddSeparator(page)
         BackgroundColor3 = Theme.Separator,
         BorderSizePixel = 0,
     }, r)
+    return attach({}, r)
 end
 
 function api.AddSpacing(page)
-    row(page, 6)
+    return attach({}, row(page, 6))
 end
 
 local CP_CHECKER = "rbxassetid://14204231522"
@@ -1203,18 +1266,37 @@ local function colorSwatch(parent, key, rightOff)
             render()
         end)
     end)
+    return swatch
 end
 
 function api.AddColor(page, label, key, default, onChange)
     registerColor(key, default, onChange)
     local r = panel(row(page, 32))
-    text({
+    local lbl = text({
         Size = UDim2.new(1, -74, 1, 0),
         Position = UDim2.fromOffset(10, 0),
         TextTruncate = Enum.TextTruncate.AtEnd,
         Text = label,
     }, r)
-    colorSwatch(r, key)
+    local swatch = colorSwatch(r, key)
+    local h = {}
+    function h.Get() return api.GetColor(key) end
+    function h.Set(c, a)
+        local cur = Config[key]
+        if typeof(c) == "Color3" then
+            cur[1], cur[2], cur[3] = c.R, c.G, c.B
+        elseif isRGBA(c) then
+            cur[1], cur[2], cur[3] = c[1], c[2], c[3]
+            if c[4] then cur[4] = c[4] end
+        else
+            return
+        end
+        if type(a) == "number" then cur[4] = clamp(a, 0, 1) end
+        swatch.BackgroundColor3 = Color3.new(cur[1], cur[2], cur[3])
+        local cb = colorCallbacks[key]
+        if cb then task.spawn(cb, Color3.new(cur[1], cur[2], cur[3]), cur[4] or 1) end
+    end
+    return attach(h, r, lbl)
 end
 
 function api.AddCheckbox(page, label, key, onChange, colorKey, colorDefault)
@@ -1240,7 +1322,7 @@ function api.AddCheckbox(page, label, key, onChange, colorKey, colorDefault)
     }, sw)
     make("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
     local rightPad = 10 + W + 8 + (colorKey and 50 or 0)
-    text({
+    local lbl = text({
         Size = UDim2.new(1, -rightPad - 10, 1, 0),
         Position = UDim2.fromOffset(10, 0),
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -1272,6 +1354,16 @@ function api.AddCheckbox(page, label, key, onChange, colorKey, colorDefault)
     if colorKey then
         colorSwatch(r, colorKey, -(10 + W + 8))
     end
+    local h = {}
+    function h.Get() return Config[key] and true or false end
+    function h.Set(v)
+        v = toBool(v)
+        if v == nil then return end
+        Config[key] = v
+        render(true)
+        if onChange then task.spawn(onChange, v) end
+    end
+    return attach(h, r, lbl)
 end
 
 local function makeSlider(parent, props, min, max, decimals, get, set, scroll)
@@ -1367,6 +1459,7 @@ local function makeSlider(parent, props, min, max, decimals, get, set, scroll)
     end)
     refreshers[#refreshers + 1] = function() render(true) end
     render()
+    return render
 end
 
 function api.AddSlider(page, label, key, min, max, decimals, onChange)
@@ -1378,14 +1471,14 @@ function api.AddSlider(page, label, key, min, max, decimals, onChange)
         end
     end, onChange)
     local r = panel(row(page, 38))
-    text({
+    local lbl = text({
         Size = UDim2.new(0.5, -12, 1, 0),
         Position = UDim2.fromOffset(10, 0),
         TextWrapped = true,
         TextSize = 12,
         Text = label,
     }, r)
-    makeSlider(r, {
+    local renderSlider = makeSlider(r, {
         Size = UDim2.new(0.5, -12, 1, -6),
         Position = UDim2.new(0.5, 2, 0, 3),
     }, min, max, decimals, function()
@@ -1394,6 +1487,16 @@ function api.AddSlider(page, label, key, min, max, decimals, onChange)
         Config[key] = v
         if onChange then task.spawn(onChange, v) end
     end, page.scroll)
+    local h = {}
+    function h.Get() return Config[key] end
+    function h.Set(v)
+        if type(v) ~= "number" or v ~= v then return end
+        v = floor(clamp(v, min, max) * mult + 0.5) / mult
+        Config[key] = v
+        renderSlider(true)
+        if onChange then task.spawn(onChange, v) end
+    end
+    return attach(h, r, lbl)
 end
 
 function api.AddButton(page, label, callback)
@@ -1411,7 +1514,12 @@ function api.AddButton(page, label, callback)
     connect(b.Activated, function()
         if callback then task.spawn(callback) end
     end)
-    return b
+    local h = { Instance = b }
+    function h.SetTitle(t) b.Text = tostring(t) end
+    function h.Click()
+        if callback then task.spawn(callback) end
+    end
+    return attach(h, r, nil, 2)
 end
 
 function api.AddCycle(page, label, key, options, onChange)
@@ -1442,6 +1550,157 @@ function api.AddCycle(page, label, key, options, onChange)
         render()
         if onChange then task.spawn(onChange, Config[key]) end
     end)
+    local h = {}
+    function h.Get() return Config[key], options[Config[key]] end
+    function h.Set(v)
+        local i = type(v) == "number" and floor(v) or (v ~= nil and table.find(options, v))
+        if not i then return end
+        Config[key] = clamp(i, 1, #options)
+        render()
+        if onChange then task.spawn(onChange, Config[key]) end
+    end
+    function h.SetTitle(t)
+        label = tostring(t)
+        render()
+    end
+    return attach(h, r, nil, 2)
+end
+
+do
+    local MOUSE_NAMES = { MouseRight = true, MouseMiddle = true }
+    local binds = {}
+
+    local function normKey(v)
+        if type(v) ~= "string" then return nil end
+        if v == "None" or MOUSE_NAMES[v] then return v end
+        local ok, kc = pcall(function() return Enum.KeyCode[v] end)
+        if ok and kc then return v end
+    end
+
+    connect(UIS.InputBegan, function(input, processed)
+        if api.KeyPicking or UIS:GetFocusedTextBox() then return end
+        local t = input.UserInputType
+        local name
+        if t == Enum.UserInputType.Keyboard then
+            name = input.KeyCode.Name
+        elseif processed then
+            return
+        elseif t == Enum.UserInputType.MouseButton2 then
+            name = "MouseRight"
+        elseif t == Enum.UserInputType.MouseButton3 then
+            name = "MouseMiddle"
+        end
+        if not name then return end
+        for _, b in ipairs(binds) do
+            if b.callback and b.obj and not (b.obj.Locked or b.obj.Destroyed) and Config[b.key] == name then
+                task.spawn(b.callback, name)
+            end
+        end
+    end)
+
+    function api.AddKeybind(page, label, key, default, callback, onChange)
+        register(key, normKey(default) or "None", normKey, onChange)
+        local bind = { key = key, callback = callback }
+        binds[#binds + 1] = bind
+
+        local r = panel(row(page, 32))
+        local lbl = text({
+            Size = UDim2.new(1, -140, 1, 0),
+            Position = UDim2.fromOffset(10, 0),
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Text = label,
+        }, r)
+
+        local btn = button({
+            Size = UDim2.fromOffset(56, 24),
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -8, 0.5, 0),
+            BackgroundColor3 = Theme.FrameBg,
+            TextSize = 12,
+        }, r)
+        make("UICorner", { CornerRadius = UDim.new(0, 8) }, btn)
+        local btnStroke = stroke(btn)
+        hover(btn, Theme.FrameBg, Theme.Button)
+
+        local picking, conn, cancelStamp = false, nil, 0
+        local obj = { Button = btn }
+        bind.obj = obj
+
+        local function fit()
+            btn.Size = UDim2.fromOffset(math.max(56, btn.TextBounds.X + 22), 24)
+        end
+        connect(btn:GetPropertyChangedSignal("TextBounds"), fit)
+
+        local function render()
+            btn.Text = picking and "..." or tostring(Config[key])
+            tw(btnStroke, { Color = picking and Theme.CheckMark or Theme.Border }, 0.15)
+            fit()
+        end
+        render()
+        refreshers[#refreshers + 1] = render
+
+        local function finish(newName)
+            if not picking then return end
+            picking = false
+            if conn then
+                conn:Disconnect()
+                conn = nil
+            end
+            task.defer(function() api.KeyPicking = false end)
+            if newName and normKey(newName) then
+                Config[key] = newName
+                if onChange then task.spawn(onChange, newName) end
+            end
+            render()
+        end
+
+        local function startPick()
+            if picking then return end
+            picking = true
+            api.KeyPicking = true
+            render()
+            conn = UIS.InputBegan:Connect(function(input)
+                if Config.Unload then
+                    finish()
+                    return
+                end
+                local t = input.UserInputType
+                if t == Enum.UserInputType.Keyboard then
+                    local n = input.KeyCode.Name
+                    if n == "Escape" then
+                        finish()
+                    elseif n == "Backspace" then
+                        finish("None")
+                    elseif n ~= "Unknown" then
+                        finish(n)
+                    end
+                elseif t == Enum.UserInputType.MouseButton2 then
+                    finish("MouseRight")
+                elseif t == Enum.UserInputType.MouseButton3 then
+                    finish("MouseMiddle")
+                elseif t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+                    cancelStamp = os.clock()
+                    finish()
+                end
+            end)
+        end
+
+        connect(btn.Activated, function()
+            if picking or os.clock() - cancelStamp < 0.3 then return end
+            startPick()
+        end)
+
+        function obj.Get() return Config[key] end
+        function obj.Set(v)
+            local nv = normKey(v)
+            if not nv then return end
+            Config[key] = nv
+            render()
+            if onChange then task.spawn(onChange, nv) end
+        end
+
+        return attach(obj, r, lbl)
+    end
 end
 
 local DD_SEP = "\n"
@@ -1625,7 +1884,7 @@ function api.AddDropdown(page, label, key, options, onChange, multi, default)
     end)
 
     local r = panel(row(page, 32))
-    text({
+    local lbl = text({
         Size = UDim2.new(0.5, -12, 1, 0),
         Position = UDim2.fromOffset(10, 0),
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -1891,7 +2150,7 @@ function api.AddDropdown(page, label, key, options, onChange, multi, default)
         Config[key] = nv
         render()
     end
-    return obj
+    return attach(obj, r, lbl)
 end
 
 function api.Dropdown(page, cfg)
@@ -1914,7 +2173,7 @@ function api.AddTextInput(page, label, key, maxLen, pattern, onSet)
         end
     end, onSet)
     local r = row(page, 28)
-    text({ Size = UDim2.new(0.35, 0, 1, 0), Text = label }, r)
+    local lbl = text({ Size = UDim2.new(0.35, 0, 1, 0), Text = label }, r)
     local box = make("TextBox", {
         Size = UDim2.new(0.65, 0, 0, 26),
         Position = UDim2.new(0.35, 0, 0, 1),
@@ -1933,16 +2192,20 @@ function api.AddTextInput(page, label, key, maxLen, pattern, onSet)
     connect(box.Focused, function() tw(boxStroke, { Color = Theme.CheckMark }, 0.2) end)
     connect(box.FocusLost, function() tw(boxStroke, { Color = Theme.Border }, 0.2) end)
     refreshers[#refreshers + 1] = function() box.Text = tostring(Config[key]) end
-    connect(box.FocusLost, function()
-        local s = box.Text
+    local function commit(s)
+        s = tostring(s)
         if pattern then s = s:gsub(pattern, "") end
         s = s:sub(1, maxLen or 32)
         if s == "" then s = tostring(Config[key]) end
         Config[key] = s
         box.Text = s
         if onSet then task.spawn(onSet, s) end
-    end)
-    return box
+    end
+    connect(box.FocusLost, function() commit(box.Text) end)
+    local h = { Instance = box }
+    function h.Get() return Config[key] end
+    function h.Set(v) commit(v) end
+    return attach(h, r, lbl, 1)
 end
 
 onLoaded = function()
@@ -2081,6 +2344,202 @@ function api.SetTitle(name)
     titleLbl.Text = name
 end
 
+do
+    local PAD, RADIUS = 14, 18
+    local notifyW = math.min(300, viewport.X - 24)
+
+    local holder = make("Frame", {
+        Name = randomName(),
+        Position = UDim2.new(1, -29, 0, 56),
+        AnchorPoint = Vector2.new(1, 0),
+        Size = UDim2.new(0, notifyW, 1, -156),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, gui)
+    make("UIListLayout", {
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        VerticalAlignment = Enum.VerticalAlignment.Bottom,
+        Padding = UDim.new(0, 8),
+    }, holder)
+    make("UIPadding", { PaddingBottom = UDim.new(0, 29) }, holder)
+
+    function api.SetNotificationLower(lower)
+        holder.Size = UDim2.new(0, notifyW, 1, lower and -56 or -156)
+    end
+
+    function api.Notify(opts)
+        opts = opts or {}
+        if Config.Unload then return end
+
+        local title = tostring(opts.Title or "Notification")
+        local content = opts.Content ~= nil and tostring(opts.Content) or nil
+        local duration = opts.Duration
+        if duration == nil then duration = 5 end
+        local canClose = opts.CanClose ~= false
+        local icon = opts.Icon
+        if type(icon) == "number" then icon = "rbxassetid://" .. icon end
+
+        local obj = { Closed = false }
+
+        local slot = make("Frame", {
+            Name = randomName(),
+            Size = UDim2.new(1, 0, 0, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+        }, holder)
+
+        local card = make("CanvasGroup", {
+            Name = randomName(),
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(2, 0, 1, 0),
+            BackgroundColor3 = Theme.PopupBg,
+            BackgroundTransparency = 0.05,
+            BorderSizePixel = 0,
+        }, slot)
+        make("UICorner", { CornerRadius = UDim.new(0, RADIUS) }, card)
+        make("UIStroke", {
+            Color = Theme.Text,
+            Transparency = 0.88,
+            Thickness = 1,
+            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, card)
+
+        make("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Theme.Text,
+            BackgroundTransparency = 0.92,
+            BorderSizePixel = 0,
+        }, card)
+
+        local durClip = make("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ClipsDescendants = true,
+        }, card)
+        make("Frame", {
+            Size = UDim2.new(0, notifyW, 1, 0),
+            BackgroundColor3 = Theme.Text,
+            BackgroundTransparency = 0.95,
+            BorderSizePixel = 0,
+        }, durClip)
+
+        local body = make("Frame", {
+            Size = UDim2.new(1, icon and (-28 - PAD) or 0, 0, 0),
+            Position = UDim2.fromScale(1, 0),
+            AnchorPoint = Vector2.new(1, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+        }, card)
+        make("UIPadding", {
+            PaddingTop = UDim.new(0, PAD),
+            PaddingBottom = UDim.new(0, PAD),
+            PaddingLeft = UDim.new(0, PAD),
+            PaddingRight = UDim.new(0, PAD),
+        }, body)
+        make("UIListLayout", { Padding = UDim.new(0, PAD / 3), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+
+        local titleLbl = text({
+            Size = UDim2.new(1, -30 - PAD, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            TextSize = 18,
+            TextWrapped = true,
+            RichText = true,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Text = title,
+            LayoutOrder = 1,
+        }, body)
+        titleLbl.Font = Enum.Font.GothamBold
+
+        if content then
+            text({
+                Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                TextSize = 15,
+                TextWrapped = true,
+                RichText = true,
+                TextTransparency = 0.4,
+                TextYAlignment = Enum.TextYAlignment.Top,
+                Text = content,
+                LayoutOrder = 2,
+            }, body)
+        end
+
+        if icon then
+            make("ImageLabel", {
+                Size = UDim2.fromOffset(26, 26),
+                Position = UDim2.fromOffset(PAD, PAD),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Image = tostring(icon),
+                ScaleType = Enum.ScaleType.Fit,
+            }, card)
+        end
+
+        function obj.Close()
+            if obj.Closed then return end
+            obj.Closed = true
+            pcall(function()
+                tw(slot, { Size = UDim2.new(1, 0, 0, -8) }, 0.45)
+                tw(card, { Position = UDim2.new(2, 0, 1, 0) }, 0.55)
+            end)
+            task.wait(0.45)
+            pcall(function() slot:Destroy() end)
+        end
+
+        if canClose then
+            local closeX = button({
+                Size = UDim2.fromOffset(20, 20),
+                Position = UDim2.new(1, -(PAD - 2), 0, PAD - 2),
+                AnchorPoint = Vector2.new(1, 0),
+                BackgroundTransparency = 1,
+                ZIndex = 3,
+            }, card)
+            local lines = {}
+            for _, rot in ipairs({ 45, -45 }) do
+                lines[#lines + 1] = make("Frame", {
+                    Size = UDim2.fromOffset(12, 2),
+                    AnchorPoint = Vector2.new(0.5, 0.5),
+                    Position = UDim2.fromScale(0.5, 0.5),
+                    Rotation = rot,
+                    BackgroundColor3 = Theme.Text,
+                    BackgroundTransparency = 0.4,
+                    BorderSizePixel = 0,
+                }, closeX)
+            end
+            connect(closeX.MouseEnter, function()
+                for _, l in ipairs(lines) do tw(l, { BackgroundTransparency = 0 }, 0.15) end
+            end)
+            connect(closeX.MouseLeave, function()
+                for _, l in ipairs(lines) do tw(l, { BackgroundTransparency = 0.4 }, 0.15) end
+            end)
+            connect(closeX.Activated, function() task.spawn(obj.Close) end)
+        end
+
+        task.spawn(function()
+            task.wait()
+            if obj.Closed or Config.Unload then return end
+            pcall(function()
+                tw(slot, { Size = UDim2.new(1, 0, 0, card.AbsoluteSize.Y) }, 0.45)
+                tw(card, { Position = UDim2.new(0, 0, 1, 0) }, 0.45)
+            end)
+            if duration and duration > 0 then
+                pcall(function()
+                    tw(durClip, { Size = UDim2.new(0, 0, 1, 0) }, duration, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut)
+                end)
+                task.wait(duration)
+                obj.Close()
+            end
+        end)
+
+        return obj
+    end
+end
+
 local function Unload()
     if Config.AutoSave then pcall(saveConfig, true) end
     Config.Unload = true
@@ -2167,6 +2626,7 @@ end)
 connect(UIS.InputBegan, function(input)
     if input.UserInputType == Enum.UserInputType.Keyboard
         and not UIS:GetFocusedTextBox()
+        and not api.KeyPicking
         and input.KeyCode.Name == Config.MenuKey then
         setShow(not Config.Show)
     end
@@ -2180,6 +2640,9 @@ end)
 api.AddCheckbox(main, "Example ESP", "ExampleEsp", nil, "ExampleEspColor", { 0.2, 1, 0.4, 1 })
 api.AddColor(main, "Example color", "ExampleColor", { 1, 0.2, 0.2, 1 })
 api.AddSlider(main, "Example slider", "ExampleSlider", 0, 100, 0)
+api.AddKeybind(main, "Example key", "ExampleKey", "J", function(name)
+    api.Notify({ Title = "Keybind", Content = name .. " pressed", Duration = 3 })
+end)
 api.AddCycle(main, "Mode", "ExampleMode", { "A", "B", "C" })
 main:Dropdown({
     Title = "Select Size", Flag = "sizePicker", Default = "1.0",
@@ -2202,10 +2665,12 @@ main:Dropdown({
 api.AddTextInput(main, "Name", "ExampleName", 16)
 api.AddSeparator(main)
 api.AddButton(main, "Example button", function()
-    print("clicked")
+    api.Notify({ Title = "Example", Content = "Button clicked", Duration = 4 })
 end)
 
 local misc = api.AddTab("Misc")
+api.AddKeybind(misc, "Menu key", "MenuKey", "RightControl")
+api.AddSpacing(misc)
 api.AddConfigSection(misc)
 api.AddSpacing(misc)
 api.AddButton(misc, "Unload", Unload)
