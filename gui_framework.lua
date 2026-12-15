@@ -320,7 +320,7 @@ function api.DeleteConfig()
         end
     end)
     saved = {}
-    lastSig = nil
+    lastSig = signature(snapshot())
     setStatus("Config file deleted")
 end
 
@@ -2541,7 +2541,7 @@ do
 end
 
 local function Unload()
-    if Config.AutoSave then pcall(saveConfig, true) end
+    if Config.AutoSave then pcall(saveConfig) end
     Config.Unload = true
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     table.clear(conns)
