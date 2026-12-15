@@ -817,6 +817,14 @@ local function newPage()
     }, scroll)
     local page = { scroll = scroll, holder = holder, order = 0 }
     function page:Dropdown(cfg) return api.Dropdown(self, cfg) end
+    function page:Input(cfg) return api.Input(self, cfg) end
+    function page:Section(cfg) return api.Section(self, cfg) end
+    function page:Toggle(cfg) return api.Toggle(self, cfg) end
+    function page:Button(cfg) return api.Button(self, cfg) end
+    function page:Slider(cfg) return api.Slider(self, cfg) end
+    function page:Keybind(cfg) return api.Keybind(self, cfg) end
+    function page:Colorpicker(cfg) return api.Colorpicker(self, cfg) end
+    function page:Paragraph(cfg) return api.Paragraph(self, cfg) end
     return page
 end
 
@@ -916,6 +924,48 @@ function api.AddSeparator(page)
         BorderSizePixel = 0,
     }, r)
     return attach({}, r)
+end
+
+function api.Section(page, cfg)
+    if type(cfg) ~= "table" then cfg = { Title = cfg } end
+    local desc = cfg.Desc ~= nil and tostring(cfg.Desc) or ""
+    local hasDesc = desc ~= ""
+    local align = Enum.TextXAlignment.Left
+    if type(cfg.TextXAlignment) == "string" then
+        local ok, v = pcall(function() return Enum.TextXAlignment[cfg.TextXAlignment] end)
+        if ok and v then align = v end
+    end
+    local r = row(page, hasDesc and 44 or 30)
+    local lbl = text({
+        Size = UDim2.new(1, 0, 0, 18),
+        Position = UDim2.fromOffset(0, 6),
+        TextSize = cfg.TextSize or 14,
+        TextXAlignment = align,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Text = tostring(cfg.Title or "Section"),
+    }, r)
+    lbl.Font = Enum.Font.GothamBold
+    if hasDesc then
+        text({
+            Size = UDim2.new(1, 0, 0, 14),
+            Position = UDim2.fromOffset(0, 24),
+            TextSize = 11,
+            TextTransparency = 0.4,
+            TextXAlignment = align,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            Text = desc,
+        }, r)
+    end
+    make("Frame", {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 1, -3),
+        BackgroundColor3 = Theme.Separator,
+        BorderSizePixel = 0,
+    }, r)
+    local h = {}
+    function h.Get() return lbl.Text end
+    function h.Set(v) lbl.Text = tostring(v) end
+    return attach(h, r, lbl)
 end
 
 function api.AddSpacing(page)
@@ -2161,19 +2211,29 @@ function api.Dropdown(page, cfg)
     return api.AddDropdown(page, title, cfg.Flag or ("DD_" .. title), values, cfg.Callback, cfg.Multi, cfg.Default)
 end
 
-function api.AddTextInput(page, label, key, maxLen, pattern, onSet)
-    register(key, "", function(v)
+function api.AddTextInput(page, label, key, maxLen, pattern, onSet, opts)
+    opts = opts or {}
+    local allowEmpty = opts.AllowEmpty == true
+    local function clean(v)
+        v = tostring(v)
+        if pattern then v = (v:gsub(pattern, "")) end
+        return v:sub(1, maxLen or 32)
+    end
+    register(key, opts.Default ~= nil and clean(opts.Default) or "", function(v)
         if type(v) ~= "string" then
             return nil
         end
-        if pattern then v = (v:gsub(pattern, "")) end
-        v = v:sub(1, maxLen or 32)
-        if v ~= "" then
+        v = clean(v)
+        if v ~= "" or allowEmpty then
             return v
         end
     end, onSet)
     local r = row(page, 28)
-    local lbl = text({ Size = UDim2.new(0.35, 0, 1, 0), Text = label }, r)
+    local lbl = text({
+        Size = UDim2.new(0.35, 0, 1, 0),
+        TextTruncate = Enum.TextTruncate.AtEnd,
+        Text = label,
+    }, r)
     local box = make("TextBox", {
         Size = UDim2.new(0.65, 0, 0, 26),
         Position = UDim2.new(0.35, 0, 0, 1),
@@ -2183,20 +2243,21 @@ function api.AddTextInput(page, label, key, maxLen, pattern, onSet)
         TextSize = 14,
         TextColor3 = Theme.Text,
         Text = tostring(Config[key]),
-        ClearTextOnFocus = false,
+        PlaceholderText = opts.Placeholder or "",
+        PlaceholderColor3 = Color3.fromRGB(140, 130, 132),
+        ClearTextOnFocus = opts.ClearTextOnFocus == true,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
     }, r)
-    make("UIPadding", { PaddingLeft = UDim.new(0, 8) }, box)
+    make("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, box)
     make("UICorner", { CornerRadius = UDim.new(0, 8) }, box)
     local boxStroke = stroke(box)
     connect(box.Focused, function() tw(boxStroke, { Color = Theme.CheckMark }, 0.2) end)
     connect(box.FocusLost, function() tw(boxStroke, { Color = Theme.Border }, 0.2) end)
     refreshers[#refreshers + 1] = function() box.Text = tostring(Config[key]) end
     local function commit(s)
-        s = tostring(s)
-        if pattern then s = s:gsub(pattern, "") end
-        s = s:sub(1, maxLen or 32)
-        if s == "" then s = tostring(Config[key]) end
+        s = clean(s)
+        if s == "" and not allowEmpty then s = tostring(Config[key]) end
         Config[key] = s
         box.Text = s
         if onSet then task.spawn(onSet, s) end
@@ -2206,6 +2267,123 @@ function api.AddTextInput(page, label, key, maxLen, pattern, onSet)
     function h.Get() return Config[key] end
     function h.Set(v) commit(v) end
     return attach(h, r, lbl, 1)
+end
+
+function api.Input(page, cfg)
+    cfg = cfg or {}
+    local title = tostring(cfg.Title or "Input")
+    local pattern = cfg.Pattern
+    if cfg.Numeric and not pattern then pattern = "[^%d%.%-]" end
+    local default = cfg.Default
+    if default == nil then default = cfg.Value end
+    return api.AddTextInput(page, title, cfg.Flag or ("IN_" .. title), cfg.MaxLength or 64, pattern, cfg.Callback, {
+        Placeholder = cfg.Placeholder,
+        Default = default,
+        AllowEmpty = true,
+        ClearTextOnFocus = cfg.ClearTextOnFocus,
+    })
+end
+
+local function cfgOf(v, field)
+    if type(v) == "table" then return v end
+    return { [field or "Title"] = v }
+end
+
+local function flagOf(cfg, prefix)
+    return cfg.Flag or (prefix .. tostring(cfg.Title or ""))
+end
+
+local function preset(key, v)
+    if Config[key] == nil and v ~= nil then Config[key] = v end
+end
+
+function api.Toggle(page, cfg)
+    cfg = cfgOf(cfg)
+    local key = flagOf(cfg, "TG_")
+    local def = cfg.Default
+    if def == nil then def = cfg.Value end
+    if def ~= nil then preset(key, def and true or false) end
+    return api.AddCheckbox(page, tostring(cfg.Title or "Toggle"), key, cfg.Callback, cfg.ColorFlag, cfg.ColorDefault)
+end
+
+function api.Button(page, cfg)
+    cfg = cfgOf(cfg)
+    return api.AddButton(page, tostring(cfg.Title or "Button"), cfg.Callback)
+end
+
+function api.Slider(page, cfg)
+    cfg = cfgOf(cfg)
+    local v = type(cfg.Value) == "table" and cfg.Value or {}
+    local min = v.Min or cfg.Min or 0
+    local max = v.Max or cfg.Max or 100
+    local def = v.Default or (type(cfg.Value) == "number" and cfg.Value) or cfg.Default or min
+    local step = cfg.Step or 1
+    local decimals = cfg.Decimals or 0
+    if not cfg.Decimals then
+        while decimals < 4 and math.abs(step * 10 ^ decimals - floor(step * 10 ^ decimals + 0.5)) > 1e-9 do
+            decimals = decimals + 1
+        end
+    end
+    local key = flagOf(cfg, "SL_")
+    preset(key, clamp(def, min, max))
+    return api.AddSlider(page, tostring(cfg.Title or "Slider"), key, min, max, decimals, cfg.Callback)
+end
+
+function api.Keybind(page, cfg)
+    cfg = cfgOf(cfg)
+    local def = cfg.Default
+    if def == nil then def = cfg.Value end
+    return api.AddKeybind(page, tostring(cfg.Title or "Keybind"), flagOf(cfg, "KB_"), def, cfg.Callback)
+end
+
+function api.Colorpicker(page, cfg)
+    cfg = cfgOf(cfg)
+    local def = cfg.Default
+    if def == nil then def = cfg.Value end
+    return api.AddColor(page, tostring(cfg.Title or "Color"), flagOf(cfg, "CP_"), def or Color3.new(1, 1, 1), cfg.Callback)
+end
+
+function api.Paragraph(page, cfg)
+    cfg = cfgOf(cfg)
+    local r = panel(row(page, 0))
+    r.AutomaticSize = Enum.AutomaticSize.Y
+    make("UIPadding", {
+        PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
+        PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10),
+    }, r)
+    make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, r)
+    local lbl = text({
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        TextSize = 13,
+        TextWrapped = true,
+        RichText = true,
+        TextYAlignment = Enum.TextYAlignment.Top,
+        Text = tostring(cfg.Title or ""),
+        LayoutOrder = 1,
+    }, r)
+    lbl.Font = Enum.Font.GothamBold
+    local desc
+    if cfg.Desc ~= nil and tostring(cfg.Desc) ~= "" then
+        desc = text({
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            TextSize = 12,
+            TextWrapped = true,
+            RichText = true,
+            TextTransparency = 0.4,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Text = tostring(cfg.Desc),
+            LayoutOrder = 2,
+        }, r)
+    end
+    local h = {}
+    function h.Get() return lbl.Text end
+    function h.Set(v) lbl.Text = tostring(v) end
+    function h.SetDesc(v)
+        if desc then desc.Text = tostring(v) end
+    end
+    return attach(h, r, lbl)
 end
 
 onLoaded = function()
@@ -2395,22 +2573,17 @@ do
             AutomaticSize = Enum.AutomaticSize.Y,
             AnchorPoint = Vector2.new(0, 1),
             Position = UDim2.new(2, 0, 1, 0),
-            BackgroundColor3 = Theme.PopupBg,
-            BackgroundTransparency = 0.05,
+            BackgroundColor3 = Theme.WindowBg,
+            BackgroundTransparency = 0.04,
             BorderSizePixel = 0,
         }, slot)
         make("UICorner", { CornerRadius = UDim.new(0, RADIUS) }, card)
-        make("UIStroke", {
-            Color = Theme.Text,
-            Transparency = 0.88,
-            Thickness = 1,
-            ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-        }, card)
+        stroke(card)
 
         make("Frame", {
             Size = UDim2.fromScale(1, 1),
-            BackgroundColor3 = Theme.Text,
-            BackgroundTransparency = 0.92,
+            BackgroundColor3 = Theme.FrameBg,
+            BackgroundTransparency = 0.6,
             BorderSizePixel = 0,
         }, card)
 
@@ -2422,8 +2595,8 @@ do
         }, card)
         make("Frame", {
             Size = UDim2.new(0, notifyW, 1, 0),
-            BackgroundColor3 = Theme.Text,
-            BackgroundTransparency = 0.95,
+            BackgroundColor3 = Theme.Header,
+            BackgroundTransparency = 0.85,
             BorderSizePixel = 0,
         }, durClip)
 
@@ -2632,48 +2805,45 @@ connect(UIS.InputBegan, function(input)
     end
 end)
 
-local main = api.AddTab("Main")
-api.AddText(main, "Example section")
-api.AddCheckbox(main, "Example toggle", "ExampleToggle", function(v)
-    print("ExampleToggle =", v)
-end)
-api.AddCheckbox(main, "Example ESP", "ExampleEsp", nil, "ExampleEspColor", { 0.2, 1, 0.4, 1 })
-api.AddColor(main, "Example color", "ExampleColor", { 1, 0.2, 0.2, 1 })
-api.AddSlider(main, "Example slider", "ExampleSlider", 0, 100, 0)
-api.AddKeybind(main, "Example key", "ExampleKey", "J", function(name)
-    api.Notify({ Title = "Keybind", Content = name .. " pressed", Duration = 3 })
-end)
-api.AddCycle(main, "Mode", "ExampleMode", { "A", "B", "C" })
-main:Dropdown({
-    Title = "Select Size", Flag = "sizePicker", Default = "1.0",
-    Values = { "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7" },
-    Callback = function(v) print("/size " .. v) end,
-})
-main:Dropdown({
-    Title = "Example multi", Flag = "exampleMulti", Multi = true, Default = { "Head" },
-    Values = { "Head", "Torso", "Arms", "Legs" },
-    Callback = function(list) print(table.concat(list, ", ")) end,
-})
-main:Dropdown({
-    Title = "Gun", Flag = "gunPicker", Values = "GUN",
-    Callback = function(name, ent) print(name, ent and ent.ids and table.concat(ent.ids, ",")) end,
-})
-main:Dropdown({
-    Title = "Guns (multi)", Flag = "gunMulti", Multi = true, Values = api.GameItems("GUN"),
-    Callback = function(names) print(table.concat(names, ", ")) end,
-})
-api.AddTextInput(main, "Name", "ExampleName", 16)
-api.AddSeparator(main)
-api.AddButton(main, "Example button", function()
-    api.Notify({ Title = "Example", Content = "Button clicked", Duration = 4 })
-end)
+local Window = {}
 
-local misc = api.AddTab("Misc")
-api.AddKeybind(misc, "Menu key", "MenuKey", "RightControl")
-api.AddSpacing(misc)
-api.AddConfigSection(misc)
-api.AddSpacing(misc)
-api.AddButton(misc, "Unload", Unload)
+function Window:Tab(cfg)
+    cfg = cfgOf(cfg)
+    return api.AddTab(tostring(cfg.Title or "Tab"))
+end
+
+function Window:MiscTab(title)
+    local misc = api.AddTab(tostring(title or "Misc"))
+    api.AddKeybind(misc, "Menu key", "MenuKey", "RightControl")
+    api.AddSpacing(misc)
+    api.AddConfigSection(misc)
+    api.AddSpacing(misc)
+    api.AddButton(misc, "Unload", Unload)
+    return misc
+end
+
+function Window:SetTitle(t) api.SetTitle(tostring(t)) end
+function Window:SelectTab(i) selectTab(i) end
+function Window:Show() setShow(true) end
+function Window:Hide() setShow(false) end
+function Window:Toggle() setShow(not Config.Show) end
+function Window:Notify(opts) return api.Notify(opts) end
+function Window:Unload() Unload() end
+Window.Destroy = Window.Unload
+
+api.Window = Window
+
+function api.CreateWindow(a, b)
+    local cfg = (a == api) and b or a
+    if type(cfg) == "table" and cfg.Title ~= nil then
+        api.SetTitle(tostring(cfg.Title))
+    end
+    return Window
+end
+
+function api.Tab(a, b)
+    return Window:Tab((a == api) and b or a)
+end
 
 if Config.Show then
     window.Visible = false
